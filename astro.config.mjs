@@ -11,6 +11,7 @@ import sitemap from '@astrojs/sitemap';
 import sharp from 'sharp';
 import { SITE } from './src/config';
 import { permalinkFor } from './src/lib/posts';
+import { rehypeBilibiliEmbed } from './src/lib/rehype-bilibili-embed';
 import { readPostsFromDisk } from './scripts/lib/read-posts.mjs';
 
 const rootDir = path.dirname(fileURLToPath(import.meta.url));
@@ -257,7 +258,7 @@ export default defineConfig({
   ],
   markdown: {
     processor: unified(),
-    rehypePlugins: [rehypeImagePerformance],
+    rehypePlugins: [rehypeBilibiliEmbed, rehypeImagePerformance],
     shikiConfig: {
       theme: 'github-dark',
       wrap: true,

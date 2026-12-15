@@ -240,6 +240,21 @@ hr { border: none; border-top: 1px solid var(--border); margin: 2.5rem 0; }
 .prose ul, .prose ol { padding-left: 1.4rem; }
 .prose li + li { margin-top: .3rem; }
 .prose img { border-radius: var(--radius); border: 1px solid var(--border); display: block; margin: 1.5rem auto; }
+.prose .video-embed { margin: 1.75rem auto; }
+.prose .video-embed--vertical { max-width: 380px; }
+.prose .video-embed__frame {
+  position: relative; width: 100%; aspect-ratio: 16 / 9;
+  border-radius: var(--radius); overflow: hidden;
+  border: 1px solid var(--border); background: #000;
+}
+.prose .video-embed--vertical .video-embed__frame { aspect-ratio: 9 / 16; }
+.prose .video-embed iframe { display: block; width: 100%; height: 100%; border: 0; }
+.prose .video-embed__caption {
+  margin-top: .55rem; text-align: center;
+  font-size: .85rem; line-height: 1.5; color: var(--text-muted);
+}
+.prose .video-embed__caption a { color: var(--text-muted); }
+.prose .video-embed__caption a:hover { color: var(--accent); }
 .prose blockquote { margin: 1.5rem 0; padding: .3rem 1rem; border-left: 3px solid var(--accent);
   color: var(--text-muted); background: var(--accent-soft); border-radius: 0 var(--radius) var(--radius) 0; }
 .prose blockquote > :first-child { margin-top: 0; }
