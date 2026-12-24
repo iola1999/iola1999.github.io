@@ -28,75 +28,127 @@ const hasToc = toc.length > 1;
   </details>
 )}
 
-{hasToc && variant === 'desktop' && (
+{variant === 'desktop' && (
   <div class="toc toc--desktop-wrap">
-    <nav class="toc__desktop" aria-label="目录">
-      <p class="toc__label">目录</p>
-      <ul class="toc__list">
-        {toc.map((h) => (
-          <li class={`toc__item toc__item--d${h.depth}`}>
-            <a href={`#${h.slug}`} data-toc-link>{h.text}</a>
-          </li>
-        ))}
-      </ul>
-    </nav>
+    {hasToc && (
+      <nav class="toc__desktop" aria-label="目录">
+        <p class="toc__label">目录</p>
+        <ul class="toc__list">
+          {toc.map((h) => (
+            <li class={`toc__item toc__item--d${h.depth}`}>
+              <a href={`#${h.slug}`} data-toc-link>{h.text}</a>
+            </li>
+          ))}
+        </ul>
+      </nav>
+    )}
+    <div class:list={['toc__footer', !hasToc && 'toc__footer--standalone']}>
+      <div class="read-progress" aria-hidden="true">
+        <svg class="read-progress__ring" viewBox="0 0 18 18" width="16" height="16">
+          <circle class="read-progress__track" cx="9" cy="9" r="6.5" fill="none" stroke-width="2" />
+          <circle class="read-progress__arc" cx="9" cy="9" r="6.5" fill="none" stroke-width="2" stroke-linecap="round" data-progress-arc />
+        </svg>
+        <span class="read-progress__pct" data-progress-pct>0%</span>
+      </div>
+      <button type="button" class="back-to-top" data-back-to-top aria-label="回到顶部">
+        <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M8 12.5V3.5M4 7.5l4-4 4 4" />
+        </svg>
+        <span>回到顶部</span>
+      </button>
+    </div>
   </div>
 )}
 
-{hasToc && (
-  <script>
-    // 移动端目录：每次展开重放列表项错峰动画（<details> 二次展开 CSS 动画不会重放）
-    document.querySelectorAll<HTMLDetailsElement>('.toc--mobile').forEach((d) => {
-      d.addEventListener('toggle', () => {
-        if (!d.open) return;
-        d.querySelectorAll<HTMLElement>('.toc__item').forEach((item) => {
-          item.style.animation = 'none';
-          // 强制 reflow，使上面的 'none' 生效，才能重放
-          void item.offsetWidth;
-          item.style.animation = '';
-        });
+<script>
+  const RING_CIRCUMFERENCE = 2 * Math.PI * 6.5;
+
+  // 移动端目录：每次展开重放列表项错峰动画（<details> 二次展开 CSS 动画不会重放）
+  document.querySelectorAll<HTMLDetailsElement>('.toc--mobile').forEach((d) => {
+    d.addEventListener('toggle', () => {
+      if (!d.open) return;
+      d.querySelectorAll<HTMLElement>('.toc__item').forEach((item) => {
+        item.style.animation = 'none';
+        void item.offsetWidth;
+        item.style.animation = '';
       });
     });
+  });
 
-    // 滚动时高亮当前章节（处理页面上全部 [data-toc-link]，移动端/桌面端同步）
-    const links = [...document.querySelectorAll<HTMLAnchorElement>('[data-toc-link]')];
-    const ids = [...new Set(links.map((a) => a.getAttribute('href')?.slice(1)).filter(Boolean))] as string[];
-    const targets = ids
-      .map((id) => document.getElementById(id))
-      .filter((el): el is HTMLElement => !!el);
+  const links = [...document.querySelectorAll<HTMLAnchorElement>('[data-toc-link]')];
+  const ids = [...new Set(links.map((a) => a.getAttribute('href')?.slice(1)).filter(Boolean))] as string[];
+  const targets = ids
+    .map((id) => document.getElementById(id))
+    .filter((el): el is HTMLElement => !!el);
+
+  const progressArcs = [...document.querySelectorAll<SVGCircleElement>('[data-progress-arc]')];
+  const progressPcts = [...document.querySelectorAll<HTMLElement>('[data-progress-pct]')];
+  const backButtons = [...document.querySelectorAll<HTMLButtonElement>('[data-back-to-top]')];
+  const navProgress = document.querySelector<HTMLElement>('.nav__progress');
+  const nativeScrollTimeline = Boolean(window.CSS?.supports?.('animation-timeline', 'scroll()'));
+
+  progressArcs.forEach((arc) => {
+    arc.style.strokeDasharray = `${RING_CIRCUMFERENCE.toFixed(2)}`;
+    arc.style.strokeDashoffset = `${RING_CIRCUMFERENCE.toFixed(2)}`;
+  });
+
+  backButtons.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      window.scrollTo({ top: 0, behavior: reduced ? 'auto' : 'smooth' });
+    });
+  });
+
+  let activeId: string | null = null;
+  const setActive = (id: string | null) => {
+    if (id === activeId) return;
+    activeId = id;
+    links.forEach((a) => {
+      a.classList.toggle('is-active', a.getAttribute('href') === `#${id}`);
+    });
+  };
+
+  const onScroll = () => {
+    const scrollable = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
+    const ratio = Math.max(0, Math.min(1, window.scrollY / scrollable));
+    const percent = Math.round(ratio * 100);
+
+    const offset = RING_CIRCUMFERENCE * (1 - ratio);
+    progressArcs.forEach((arc) => {
+      arc.style.strokeDashoffset = `${offset.toFixed(2)}`;
+    });
+    progressPcts.forEach((el) => {
+      el.textContent = `${percent}%`;
+    });
+    backButtons.forEach((btn) => {
+      btn.classList.toggle('is-visible', percent >= 12);
+    });
+    if (navProgress && !nativeScrollTimeline) {
+      navProgress.style.setProperty('--read-progress', ratio.toFixed(4));
+    }
 
     if (targets.length) {
-      let activeId: string | null = null;
-      const setActive = (id: string | null) => {
-        if (id === activeId) return;
-        activeId = id;
-        links.forEach((a) => {
-          a.classList.toggle('is-active', a.getAttribute('href') === `#${id}`);
-        });
-      };
-      const onScroll = () => {
-        const probe = window.scrollY + 90;
-        let current: string | null = null;
-        for (const t of targets) {
-          if (t.offsetTop <= probe) current = t.id;
-          else break;
-        }
-        if (window.innerHeight + window.scrollY >= document.body.offsetHeight - 4) {
-          current = targets[targets.length - 1].id;
-        }
-        setActive(current);
-      };
-      // rAF 节流：onScroll 里读 offsetTop 会触发布局，避免每个滚动事件都算
-      let ticking = false;
-      window.addEventListener('scroll', () => {
-        if (ticking) return;
-        ticking = true;
-        requestAnimationFrame(() => {
-          ticking = false;
-          onScroll();
-        });
-      }, { passive: true });
-      onScroll();
+      const probe = window.scrollY + 90;
+      let current: string | null = null;
+      for (const t of targets) {
+        if (t.offsetTop <= probe) current = t.id;
+        else break;
+      }
+      if (window.innerHeight + window.scrollY >= document.body.offsetHeight - 4) {
+        current = targets[targets.length - 1].id;
+      }
+      setActive(current);
     }
-  </script>
-)}
+  };
+
+  let ticking = false;
+  window.addEventListener('scroll', () => {
+    if (ticking) return;
+    ticking = true;
+    requestAnimationFrame(() => {
+      ticking = false;
+      onScroll();
+    });
+  }, { passive: true });
+  onScroll();
+</script>

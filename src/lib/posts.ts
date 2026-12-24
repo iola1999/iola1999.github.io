@@ -91,3 +91,17 @@ export function relatedPosts(target: Post, allPosts: Post[], limit = 4): Post[] 
     .slice(0, limit)
     .map((entry) => entry.post);
 }
+
+/** 估算中英混排阅读时长（按 400 字/分钟估算，最少 1 分钟） */
+export function estimateReadingMinutes(markdown = ''): number {
+  const plain = markdown
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/<(script|style|iframe)\b[^>]*>[\s\S]*?<\/\1>/gi, ' ')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/!\[[^\]]*\]\([^)]+\)/g, ' ')
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1');
+
+  const cjkCount = (plain.match(/[\u3400-\u9fff\uf900-\ufaff]/g) ?? []).length;
+  const latinCount = (plain.replace(/[\u3400-\u9fff\uf900-\ufaff]/g, ' ').match(/[A-Za-z0-9_]+/g) ?? []).length;
+  return Math.max(1, Math.round((cjkCount + latinCount) / 400));
+}

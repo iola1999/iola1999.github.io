@@ -4,8 +4,9 @@ import type { MarkdownHeading } from 'astro';
 import BaseLayout from './BaseLayout.astro';
 import Giscus from '../components/Giscus.astro';
 import GitHubLinkCard from '../components/GitHubLinkCard.astro';
+import PostInteractive from '../components/PostInteractive.astro';
 import TableOfContents from '../components/TableOfContents.astro';
-import { postPermalink, formatDate } from '../lib/posts';
+import { estimateReadingMinutes, postPermalink, formatDate } from '../lib/posts';
 import {
   breadcrumbJsonLd,
   postDescription,
@@ -29,6 +30,8 @@ const modifiedDate = post.data.updatedDate ?? date;
 const showUpdatedDate = Boolean(
   post.data.updatedDate && formatDate(post.data.updatedDate) !== formatDate(date),
 );
+const readingMinutes = estimateReadingMinutes(post.body);
+const allowOutdateNotice = category !== '文字';
 const breadcrumbs = [
   { name: '首页', href: '/' },
   { name: category, href: `/categories/${encodeURIComponent(category)}/` },
@@ -69,11 +72,27 @@ const jsonLd = [
             {showUpdatedDate && (
               <span>更新于 <time datetime={modifiedDate.toISOString()}>{formatDate(modifiedDate)}</time></span>
             )}
+            <span>约 {readingMinutes} 分钟</span>
             <a href={`/categories/${encodeURIComponent(category)}/`}>{category}</a>
           </div>
         </header>
 
         <TableOfContents headings={headings} variant="mobile" />
+
+        {allowOutdateNotice && (
+          <aside
+            class="post-outdate"
+            data-updated={modifiedDate.toISOString()}
+            data-date-label={formatDate(modifiedDate)}
+            hidden
+          >
+            <svg class="post-outdate__icon" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="8" cy="8" r="6.25" />
+              <path d="M8 4.75v3.5l2.25 1.25" />
+            </svg>
+            <span class="post-outdate__text"></span>
+          </aside>
+        )}
 
         <div class="prose"><slot /></div>
 
@@ -118,4 +137,5 @@ const jsonLd = [
     </div>
   </article>
   <GitHubLinkCard />
+  <PostInteractive />
 </BaseLayout>

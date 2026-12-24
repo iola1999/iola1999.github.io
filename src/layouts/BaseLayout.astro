@@ -104,12 +104,19 @@ const jsonLdItems = jsonLd ? (Array.isArray(jsonLd) ? jsonLd : [jsonLd]) : [];
   <body>
     <a class="skip-link" href="#main">跳到主内容</a>
     <div class="site">
-      <header class="nav">
+      <header class="nav" data-article-nav={type === 'article' && title ? 'true' : undefined}>
         <nav class="nav__inner wrap">
           <a href="/" class="nav__brand">{SITE.title}</a>
+          {type === 'article' && title && (
+            <button type="button" class="nav__article-title" id="nav-article-title" title={title}>
+              {section && <span class="nav__article-cat">{section}</span>}
+              <span class="nav__article-text">{title}</span>
+            </button>
+          )}
           <div class="nav__links">
             {SITE.nav.map((item) => (
               <a
+                class="nav__link"
                 href={item.href}
                 aria-current={currentPath === item.href ? 'page' : undefined}
               >{item.label}</a>
@@ -135,6 +142,7 @@ const jsonLdItems = jsonLd ? (Array.isArray(jsonLd) ? jsonLd : [jsonLd]) : [];
             </button>
           </div>
         </nav>
+        {type === 'article' && <div class="nav__progress" aria-hidden="true"></div>}
       </header>
       <main id="main" tabindex="-1"><slot /></main>
       <footer class="footer">
@@ -172,6 +180,28 @@ const jsonLdItems = jsonLd ? (Array.isArray(jsonLd) ? jsonLd : [jsonLd]) : [];
         matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
           if ((localStorage.getItem('theme') || 'system') === 'system') apply('system');
         });
+
+        // 文章页滚动超过标题区时，顶栏平滑切换显示当前文章标题，点击可回到顶部
+        const nav = document.querySelector('.nav[data-article-nav="true"]');
+        const postHeader = document.querySelector('.post__header');
+        const navTitleBtn = document.getElementById('nav-article-title');
+        if (nav && postHeader && 'IntersectionObserver' in window) {
+          const io = new IntersectionObserver(
+            (entries) => {
+              const entry = entries[0];
+              if (!entry) return;
+              nav.classList.toggle('is-reading', !entry.isIntersecting && entry.boundingClientRect.bottom < 70);
+            },
+            { rootMargin: '-64px 0px 0px 0px', threshold: 0 },
+          );
+          io.observe(postHeader);
+        }
+        if (navTitleBtn) {
+          navTitleBtn.addEventListener('click', () => {
+            const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+            window.scrollTo({ top: 0, behavior: reduced ? 'auto' : 'smooth' });
+          });
+        }
       })();
     </script>
   </body>

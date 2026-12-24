@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { parseGitHubUrl, rehypeGitHubLinks, type HastNode } from './github-card';
+import {
+  detectLinkPlatform,
+  parseGitHubUrl,
+  parseInternalPostUrl,
+  rehypeGitHubLinks,
+  type HastNode,
+} from './github-card';
 
 describe('parseGitHubUrl', () => {
   it('解析仓库主页链接', () => {
@@ -83,7 +89,7 @@ describe('parseGitHubUrl', () => {
 });
 
 describe('rehypeGitHubLinks', () => {
-  it('为命中的 GitHub 文本链接追加 gh-link 类名，跳过图片与非目标链接', () => {
+  it('为命中的 GitHub 文本链接追加前置图标类名，跳过图片与非目标链接', () => {
     const tree: HastNode = {
       type: 'root',
       children: [
@@ -124,9 +130,29 @@ describe('rehypeGitHubLinks', () => {
     rehypeGitHubLinks()(tree);
 
     const links = tree.children?.[0]?.children ?? [];
-    expect(links[0]?.properties?.className).toEqual(['gh-link']);
+    expect(links[0]?.properties?.className).toEqual(['link-icon', 'link-icon--github']);
     expect(links[1]?.properties?.className).toBeUndefined();
     expect(links[2]?.properties?.className).toBeUndefined();
     expect(links[3]?.properties?.className).toBeUndefined();
+  });
+
+  it('识别站内文章链接与高频外部平台链接', () => {
+    expect(parseInternalPostUrl('/2026/11/11/Local-LLM-M5-Ultra')).toEqual({
+      permalink: '/2026/11/11/Local-LLM-M5-Ultra/',
+      href: '/2026/11/11/Local-LLM-M5-Ultra',
+    });
+    expect(parseInternalPostUrl('https://678234.xyz/2026/11/11/Radio-Intercom/#section')).toEqual({
+      permalink: '/2026/11/11/Radio-Intercom/',
+      href: '/2026/11/11/Radio-Intercom/#section',
+    });
+    expect(parseInternalPostUrl('/categories/折腾/')).toBeUndefined();
+
+    expect(detectLinkPlatform('/2026/11/11/Radio-Intercom/')).toBe('post');
+    expect(detectLinkPlatform('https://www.bilibili.com/video/BV1eDxF6bE2h/')).toBe('bilibili');
+    expect(detectLinkPlatform('https://x.com/iola1999')).toBe('x');
+    expect(detectLinkPlatform('https://zh.wikipedia.org/wiki/OpenType')).toBe('wikipedia');
+    expect(detectLinkPlatform('https://developer.mozilla.org/en-US/docs/Web/HTML')).toBe('mdn');
+    expect(detectLinkPlatform('https://www.npmjs.com/package/astro')).toBe('npm');
+    expect(detectLinkPlatform('https://youtu.be/dQw4w9WgXcQ')).toBe('youtube');
   });
 });

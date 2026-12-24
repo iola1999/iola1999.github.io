@@ -12,6 +12,7 @@ import sharp from 'sharp';
 import { SITE } from './src/config';
 import { permalinkFor } from './src/lib/posts';
 import { rehypeBilibiliEmbed } from './src/lib/rehype-bilibili-embed';
+import { rehypeCodeEnhance } from './src/lib/rehype-code-enhance';
 import { rehypeGitHubLinks } from './src/lib/github-card';
 import { rehypeHtmlEmbed } from './src/lib/rehype-html-embed';
 import { readPostsFromDisk } from './scripts/lib/read-posts.mjs';
@@ -260,7 +261,7 @@ export default defineConfig({
   ],
   markdown: {
     processor: unified(),
-    rehypePlugins: [rehypeBilibiliEmbed, rehypeHtmlEmbed, rehypeGitHubLinks, rehypeImagePerformance],
+    rehypePlugins: [rehypeBilibiliEmbed, rehypeHtmlEmbed, rehypeCodeEnhance, rehypeGitHubLinks, rehypeImagePerformance],
     shikiConfig: {
       theme: 'github-dark',
       wrap: true,

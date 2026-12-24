@@ -7,6 +7,12 @@ export interface HastNode {
 }
 
 export type GitHubTargetKind = 'repo' | 'issue' | 'pull' | 'release' | 'releases' | 'path' | 'user';
+export type LinkPlatform = 'github' | 'post' | 'bilibili' | 'x' | 'wikipedia' | 'mdn' | 'npm' | 'youtube';
+
+export interface InternalPostTarget {
+  permalink: string;
+  href: string;
+}
 
 export interface GitHubLinkTarget {
   kind: GitHubTargetKind;
@@ -61,6 +67,65 @@ const RESERVED_OWNERS = new Set([
 
 const OWNER_RE = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
 const REPO_RE = /^[A-Za-z0-9._-]+$/;
+const INTERNAL_POST_PATH_RE = /^\/(\d{4})\/(\d{2})\/(\d{2})\/([^/?#]+)\/?$/;
+const SITE_HOSTS = new Set(['678234.xyz', 'www.678234.xyz', 'iola1999.github.io']);
+
+export function parseInternalPostUrl(rawHref: string, currentOrigin?: string): InternalPostTarget | undefined {
+  const trimmed = rawHref.trim();
+  if (!trimmed || trimmed.startsWith('#')) return undefined;
+
+  let pathname = '';
+  let href = trimmed;
+
+  if (trimmed.startsWith('/') && !trimmed.startsWith('//')) {
+    try {
+      const parsed = new URL(trimmed, 'https://local.invalid');
+      pathname = parsed.pathname;
+    } catch {
+      return undefined;
+    }
+  } else {
+    try {
+      const parsed = new URL(trimmed);
+      if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return undefined;
+      const host = parsed.hostname.toLowerCase();
+      const sameOrigin = Boolean(currentOrigin && parsed.origin === currentOrigin);
+      if (!sameOrigin && !SITE_HOSTS.has(host)) return undefined;
+      pathname = parsed.pathname;
+      href = `${parsed.pathname}${parsed.search}${parsed.hash}`;
+    } catch {
+      return undefined;
+    }
+  }
+
+  const match = INTERNAL_POST_PATH_RE.exec(pathname);
+  if (!match) return undefined;
+
+  const permalink = `/${match[1]}/${match[2]}/${match[3]}/${match[4]}/`;
+  return { permalink, href };
+}
+
+export function detectLinkPlatform(rawHref: string, currentOrigin?: string): LinkPlatform | undefined {
+  if (parseInternalPostUrl(rawHref, currentOrigin)) return 'post';
+  if (parseGitHubUrl(rawHref)) return 'github';
+
+  let url: URL;
+  try {
+    url = new URL(rawHref.trim());
+  } catch {
+    return undefined;
+  }
+  if (url.protocol !== 'https:' && url.protocol !== 'http:') return undefined;
+
+  const host = url.hostname.toLowerCase();
+  if (host === 'bilibili.com' || host.endsWith('.bilibili.com') || host === 'b23.tv') return 'bilibili';
+  if (host === 'x.com' || host === 'www.x.com' || host === 'twitter.com' || host === 'www.twitter.com') return 'x';
+  if (host === 'wikipedia.org' || host.endsWith('.wikipedia.org')) return 'wikipedia';
+  if (host === 'developer.mozilla.org') return 'mdn';
+  if (host === 'npmjs.com' || host === 'www.npmjs.com') return 'npm';
+  if (host === 'youtube.com' || host === 'www.youtube.com' || host === 'youtu.be') return 'youtube';
+  return undefined;
+}
 
 function cleanSegment(raw: string): string {
   try {
@@ -227,13 +292,26 @@ function appendClassName(properties: Record<string, unknown>, className: string)
   properties.className = [className];
 }
 
+function isEmbedCaption(node: HastNode): boolean {
+  const classes = node.properties?.className;
+  const list = Array.isArray(classes)
+    ? classes
+    : typeof classes === 'string'
+      ? classes.split(/\s+/)
+      : [];
+  return list.includes('video-embed__caption') || list.includes('html-embed__caption');
+}
+
 function decorateGitHubLinks(node: HastNode): void {
   if (!node || typeof node !== 'object') return;
+  if (node.type === 'element' && isEmbedCaption(node)) return;
   if (node.type === 'element' && node.tagName === 'a') {
     const href = typeof node.properties?.href === 'string' ? node.properties.href : '';
-    if (href && parseGitHubUrl(href) && !hasMediaChild(node)) {
+    const platform = href && !hasMediaChild(node) ? detectLinkPlatform(href) : undefined;
+    if (platform) {
       node.properties ??= {};
-      appendClassName(node.properties, 'gh-link');
+      appendClassName(node.properties, 'link-icon');
+      appendClassName(node.properties, `link-icon--${platform}`);
     }
     return;
   }
@@ -244,8 +322,8 @@ function decorateGitHubLinks(node: HastNode): void {
 }
 
 /**
- * 构建期给文章正文中命中的 GitHub 文本链接打上 gh-link 类名，
- * 与客户端悬停卡片复用同一套 parseGitHubUrl 判断，首屏即渲染图标且无布局抖动。
+ * 构建期给文章正文中命中的 GitHub、站内文章及高频技术平台链接打上前置图标类名，
+ * 与客户端悬停预览复用同一套 URL 解析规则，首屏即渲染图标且无布局抖动。
  */
 export function rehypeGitHubLinks() {
   return (tree: HastNode) => {

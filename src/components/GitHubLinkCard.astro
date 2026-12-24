@@ -1,18 +1,22 @@
 ---
-// 文章页 GitHub 链接悬停预览卡片：单实例 top-layer 弹层 + 跨域拉取 api.github.com 与 OpenGraph 图
+// 文章页统一悬停预览卡片：支持 GitHub 链接（跨域 api.github.com + OpenGraph 图）与站内文章链接（/post-previews.json + OG 卡片）
 ---
 
-<div id="gh-hovercard" class="gh-card" popover="manual" role="tooltip" data-placement="bottom" data-state="loading">
+<div id="gh-hovercard" class="gh-card" popover="manual" role="tooltip" data-placement="bottom" data-state="loading" data-kind="github">
   <div class="gh-card__head">
     <span class="gh-card__brand">
-      <svg class="gh-card__mark" viewBox="0 0 16 16" width="15" height="15" fill="currentColor" aria-hidden="true">
+      <svg class="gh-card__mark gh-card__mark--github" viewBox="0 0 16 16" width="15" height="15" fill="currentColor" aria-hidden="true">
         <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z" />
       </svg>
-      <span>github.com</span>
+      <svg class="gh-card__mark gh-card__mark--post" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M3.5 2.5h6l3 3v8a1 1 0 0 1-1 1h-8a1 1 0 0 1-1-1v-10a1 1 0 0 1 1-1Z" />
+        <path d="M9.5 2.5v3h3M5.5 8.5h5M5.5 11h3.5" />
+      </svg>
+      <span class="gh-card__domain">github.com</span>
     </span>
     <a class="gh-card__open" href="https://github.com" target="_blank" rel="noopener noreferrer">
-      <span>打开</span>
-      <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <span class="gh-card__open-label">打开</span>
+      <svg class="gh-card__open-icon" viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
         <path d="M6.5 3.5H3.75A1.25 1.25 0 0 0 2.5 4.75v7.5A1.25 1.25 0 0 0 3.75 13.5h7.5a1.25 1.25 0 0 0 1.25-1.25V9.5" />
         <path d="M9.5 2.5h4v4" />
         <path d="M13.5 2.5 7.5 8.5" />
@@ -41,7 +45,14 @@
 </div>
 
 <script>
-  import { parseGitHubUrl, type GitHubLinkTarget } from '../lib/github-card';
+  import {
+    parseGitHubUrl,
+    parseInternalPostUrl,
+    type GitHubLinkTarget,
+    type InternalPostTarget,
+  } from '../lib/github-card';
+  import { supportsTopLayerExit, waitForExitAnimations } from '../lib/top-layer';
+  import type { PostPreviewRecord } from '../pages/post-previews.json';
 
   interface CardMetaItem {
     text: string;
@@ -52,13 +63,17 @@
     title: string;
     desc: string;
     meta: CardMetaItem[];
-    avatarUrl?: string;
+    ogImageUrl?: string;
   }
 
   interface CachedEntry {
     ts: number;
     data: CardViewData;
   }
+
+  type ResolvedTarget =
+    | { source: 'github'; link: HTMLAnchorElement; target: GitHubLinkTarget }
+    | { source: 'post'; link: HTMLAnchorElement; target: InternalPostTarget };
 
   const CACHE_PREFIX = 'gh-card:v1:';
   const CACHE_TTL_MS = 10 * 60 * 1000;
@@ -90,6 +105,25 @@
   };
 
   const memoryCache = new Map<string, CachedEntry>();
+  let postIndexPromise: Promise<Record<string, PostPreviewRecord>> | null = null;
+  let postIndexCache: Record<string, PostPreviewRecord> | null = null;
+
+  function loadPostPreviews(): Promise<Record<string, PostPreviewRecord>> {
+    if (postIndexCache) return Promise.resolve(postIndexCache);
+    if (!postIndexPromise) {
+      postIndexPromise = fetch('/post-previews.json')
+        .then((res) => (res.ok ? (res.json() as Promise<Record<string, PostPreviewRecord>>) : {}))
+        .then((data) => {
+          postIndexCache = data;
+          return data;
+        })
+        .catch(() => {
+          postIndexPromise = null;
+          return {};
+        });
+    }
+    return postIndexPromise;
+  }
 
   function formatCount(n: unknown): string {
     if (typeof n !== 'number' || !Number.isFinite(n)) return '0';
@@ -167,7 +201,7 @@
     return { title: fullName, desc, meta };
   }
 
-  function mapPayload(target: GitHubLinkTarget, json: Record<string, unknown>): CardViewData {
+  function mapGitHubPayload(target: GitHubLinkTarget, json: Record<string, unknown>): CardViewData {
     if (target.kind === 'repo' || target.kind === 'path') {
       return mapRepoPayload(target, json);
     }
@@ -193,11 +227,7 @@
       if (typeof json.comments === 'number') {
         meta.push({ text: `${json.comments} 条评论` });
       }
-      return {
-        title: `${itemTitle} · ${suffix}`,
-        desc,
-        meta,
-      };
+      return { title: `${itemTitle} · ${suffix}`, desc, meta };
     }
 
     if (target.kind === 'release' || target.kind === 'releases') {
@@ -214,7 +244,6 @@
       return { title, desc, meta };
     }
 
-    // user
     const login = typeof json.login === 'string' ? json.login : target.owner;
     const displayName = typeof json.name === 'string' && json.name.trim() ? `${json.name.trim()} (@${login})` : `@${login}`;
     const desc = cleanSnippet(json.bio) || target.fallbackSubtitle;
@@ -225,11 +254,10 @@
     if (typeof json.followers === 'number') {
       meta.push({ text: `${formatCount(json.followers)} 关注者` });
     }
-    const avatarUrl = typeof json.avatar_url === 'string' ? json.avatar_url : undefined;
-    return { title: displayName, desc, meta, avatarUrl };
+    return { title: displayName, desc, meta };
   }
 
-  async function fetchCardData(target: GitHubLinkTarget, signal: AbortSignal): Promise<CardViewData> {
+  async function fetchGitHubData(target: GitHubLinkTarget, signal: AbortSignal): Promise<CardViewData> {
     const cacheKey = `${target.kind}:${target.apiUrl}:${target.subpath ?? ''}`;
     const cached = readCache(cacheKey);
     if (cached) return cached;
@@ -239,12 +267,11 @@
 
     if (response.ok) {
       const json = (await response.json()) as Record<string, unknown>;
-      const mapped = mapPayload(target, json);
+      const mapped = mapGitHubPayload(target, json);
       writeCache(cacheKey, mapped);
       return mapped;
     }
 
-    // Releases 列表在仓库尚无 Release 时 /releases/latest 会返回 404，回退到仓库基础信息
     if (target.kind === 'releases' && response.status === 404 && target.repo) {
       const repoUrl = `https://api.github.com/repos/${encodeURIComponent(target.owner)}/${encodeURIComponent(target.repo)}`;
       const fallbackRes = await fetch(repoUrl, { headers, signal });
@@ -264,43 +291,45 @@
     };
   }
 
-  let displayTransitionSupport: boolean | undefined;
-  function canTransitionDisplay(): boolean {
-    if (displayTransitionSupport !== undefined) return displayTransitionSupport;
-    if (!window.CSS?.supports?.('transition-behavior', 'allow-discrete') || !document.body) {
-      return false;
-    }
-    const probe = document.createElement('div');
-    probe.style.cssText = 'transition: display 1s allow-discrete !important; display: block;';
-    document.body.appendChild(probe);
-    getComputedStyle(probe).display;
-    probe.style.display = 'none';
-    displayTransitionSupport = getComputedStyle(probe).display === 'block';
-    probe.remove();
-    return displayTransitionSupport;
+  function mapPostPreview(record: PostPreviewRecord): CardViewData {
+    return {
+      title: record.title,
+      desc: record.description,
+      ogImageUrl: record.ogImage,
+      meta: [
+        { text: record.date },
+        { text: record.category, dotColor: 'var(--accent)' },
+        { text: `约 ${record.minutes} 分钟` },
+      ],
+    };
   }
 
-  function supportsTopLayerExit(): boolean {
-    return Boolean(window.CSS?.supports?.('overlay', 'auto')) && canTransitionDisplay();
-  }
-
-  function initGitHubHoverCard(): void {
+  function initLinkHoverCard(): void {
     const rawCard = document.getElementById('gh-hovercard');
     const rawProse = document.querySelector<HTMLElement>('.prose');
     if (!rawCard || !rawProse) return;
 
+    const rawDomainEl = rawCard.querySelector<HTMLElement>('.gh-card__domain');
     const rawOpenLink = rawCard.querySelector<HTMLAnchorElement>('.gh-card__open');
+    const rawOpenLabel = rawCard.querySelector<HTMLElement>('.gh-card__open-label');
     const rawMediaBox = rawCard.querySelector<HTMLElement>('.gh-card__media');
     const rawOgImg = rawCard.querySelector<HTMLImageElement>('.gh-card__og');
     const rawTitleEl = rawCard.querySelector<HTMLElement>('.gh-card__title');
     const rawDescEl = rawCard.querySelector<HTMLElement>('.gh-card__desc');
     const rawMetaEl = rawCard.querySelector<HTMLElement>('.gh-card__meta');
 
-    if (!rawOpenLink || !rawMediaBox || !rawOgImg || !rawTitleEl || !rawDescEl || !rawMetaEl) return;
+    if (
+      !rawDomainEl || !rawOpenLink || !rawOpenLabel
+      || !rawMediaBox || !rawOgImg || !rawTitleEl || !rawDescEl || !rawMetaEl
+    ) {
+      return;
+    }
 
     const card: HTMLElement = rawCard;
     const prose: HTMLElement = rawProse;
+    const domainEl: HTMLElement = rawDomainEl;
     const openLink: HTMLAnchorElement = rawOpenLink;
+    const openLabel: HTMLElement = rawOpenLabel;
     const mediaBox: HTMLElement = rawMediaBox;
     const ogImg: HTMLImageElement = rawOgImg;
     const titleEl: HTMLElement = rawTitleEl;
@@ -359,6 +388,23 @@
       card.style.setProperty('--gh-card-y', `${Math.round(top)}px`);
     }
 
+    function setMedia(url?: string): void {
+      if (url) {
+        mediaBox.hidden = false;
+        mediaBox.classList.remove('is-loaded');
+        const resolvedUrl = new URL(url, window.location.origin).href;
+        if (ogImg.src === resolvedUrl && ogImg.complete && ogImg.naturalWidth > 0) {
+          mediaBox.classList.add('is-loaded');
+        } else {
+          ogImg.src = url;
+        }
+      } else {
+        mediaBox.hidden = true;
+        mediaBox.classList.remove('is-loaded');
+        ogImg.removeAttribute('src');
+      }
+    }
+
     function renderMeta(items: CardMetaItem[]): void {
       metaEl.replaceChildren();
       metaEl.hidden = items.length === 0;
@@ -378,6 +424,7 @@
     }
 
     function renderContent(data: CardViewData): void {
+      if (data.ogImageUrl) setMedia(data.ogImageUrl);
       titleEl.textContent = data.title;
       descEl.textContent = data.desc;
       descEl.hidden = !data.desc;
@@ -412,16 +459,8 @@
 
       if (supportsNativePopover) {
         if (!supportsTopLayerExit()) {
-          card.setAttribute('data-closing', '');
-          const animations = card.getAnimations({ subtree: true });
-          if (animations.length > 0) {
-            await Promise.race([
-              Promise.allSettled(animations.map((a) => a.finished)),
-              new Promise((resolve) => window.setTimeout(resolve, 400)),
-            ]);
-          }
-          if (!card.hasAttribute('data-closing')) return;
-          card.removeAttribute('data-closing');
+          const settled = await waitForExitAnimations(card);
+          if (!settled) return;
         }
         try {
           if (card.matches(':popover-open')) card.hidePopover();
@@ -440,51 +479,7 @@
       }, HIDE_DELAY_MS);
     }
 
-    function openForLink(link: HTMLAnchorElement, target: GitHubLinkTarget): void {
-      clearTimers();
-      card.removeAttribute('data-closing');
-
-      if (activeLink && activeLink !== link && !activeHadDescribedBy) {
-        activeLink.removeAttribute('aria-describedby');
-      }
-      activeLink = link;
-      activeHadDescribedBy = link.hasAttribute('aria-describedby');
-      if (!activeHadDescribedBy) {
-        link.setAttribute('aria-describedby', card.id);
-      }
-
-      openLink.href = target.canonicalUrl;
-
-      // 预览图与 API 并行拉取
-      if (target.ogImageUrl) {
-        mediaBox.hidden = false;
-        mediaBox.classList.remove('is-loaded');
-        if (ogImg.src === target.ogImageUrl && ogImg.complete && ogImg.naturalWidth > 0) {
-          mediaBox.classList.add('is-loaded');
-        } else {
-          ogImg.src = target.ogImageUrl;
-        }
-      } else {
-        mediaBox.hidden = true;
-        mediaBox.classList.remove('is-loaded');
-        ogImg.removeAttribute('src');
-      }
-
-      const seq = ++requestSeq;
-      controller?.abort();
-      controller = new AbortController();
-
-      const cacheKey = `${target.kind}:${target.apiUrl}:${target.subpath ?? ''}`;
-      const cached = readCache(cacheKey);
-      if (cached) {
-        renderContent(cached);
-      } else {
-        card.dataset.state = 'loading';
-        titleEl.textContent = '';
-        descEl.textContent = '';
-        metaEl.replaceChildren();
-      }
-
+    function showPopup(link: HTMLAnchorElement): void {
       if (!isOpen) {
         if (supportsNativePopover) {
           try {
@@ -499,23 +494,104 @@
       }
       openScrollY = window.scrollY;
       positionCard(link);
+    }
 
-      if (!cached) {
-        void fetchCardData(target, controller.signal)
-          .then((data) => {
-            if (seq !== requestSeq || !isOpen) return;
-            renderContent(data);
-          })
-          .catch((err: unknown) => {
-            if (seq !== requestSeq || !isOpen) return;
-            if (err instanceof DOMException && err.name === 'AbortError') return;
-            renderContent({
-              title: target.fallbackTitle,
-              desc: target.fallbackSubtitle,
-              meta: [],
-            });
-          });
+    function openTarget(resolved: ResolvedTarget): void {
+      clearTimers();
+      card.removeAttribute('data-closing');
+
+      const { link } = resolved;
+      if (activeLink && activeLink !== link && !activeHadDescribedBy) {
+        activeLink.removeAttribute('aria-describedby');
       }
+      activeLink = link;
+      activeHadDescribedBy = link.hasAttribute('aria-describedby');
+      if (!activeHadDescribedBy) {
+        link.setAttribute('aria-describedby', card.id);
+      }
+
+      const seq = ++requestSeq;
+      controller?.abort();
+      controller = new AbortController();
+
+      if (resolved.source === 'github') {
+        const { target } = resolved;
+        card.dataset.kind = 'github';
+        domainEl.textContent = 'github.com';
+        openLink.href = target.canonicalUrl;
+        openLink.target = '_blank';
+        openLink.rel = 'noopener noreferrer';
+        openLabel.textContent = '打开';
+        setMedia(target.ogImageUrl);
+
+        const cacheKey = `${target.kind}:${target.apiUrl}:${target.subpath ?? ''}`;
+        const cached = readCache(cacheKey);
+        if (cached) {
+          renderContent(cached);
+        } else {
+          card.dataset.state = 'loading';
+          titleEl.textContent = '';
+          descEl.textContent = '';
+          metaEl.replaceChildren();
+        }
+
+        showPopup(link);
+
+        if (!cached) {
+          void fetchGitHubData(target, controller.signal)
+            .then((data) => {
+              if (seq !== requestSeq || !isOpen) return;
+              renderContent(data);
+            })
+            .catch((err: unknown) => {
+              if (seq !== requestSeq || !isOpen) return;
+              if (err instanceof DOMException && err.name === 'AbortError') return;
+              renderContent({
+                title: target.fallbackTitle,
+                desc: target.fallbackSubtitle,
+                meta: [],
+              });
+            });
+        }
+        return;
+      }
+
+      // 站内文章预览
+      const { target } = resolved;
+      card.dataset.kind = 'post';
+      domainEl.textContent = 'iolaSay · 站内文章';
+      openLink.href = target.href;
+      openLink.removeAttribute('target');
+      openLink.removeAttribute('rel');
+      openLabel.textContent = '阅读';
+
+      const cachedRecord = postIndexCache?.[target.permalink];
+      if (cachedRecord) {
+        renderContent(mapPostPreview(cachedRecord));
+        showPopup(link);
+        return;
+      }
+
+      setMedia(undefined);
+      card.dataset.state = 'loading';
+      titleEl.textContent = '';
+      descEl.textContent = '';
+      metaEl.replaceChildren();
+      showPopup(link);
+
+      void loadPostPreviews().then((index) => {
+        if (seq !== requestSeq || !isOpen) return;
+        const record = index[target.permalink];
+        if (record) {
+          renderContent(mapPostPreview(record));
+        } else {
+          renderContent({
+            title: link.textContent?.trim() || target.permalink,
+            desc: '站内文章',
+            meta: [],
+          });
+        }
+      });
     }
 
     ogImg.addEventListener('load', () => {
@@ -531,13 +607,26 @@
       if (activeLink && isOpen) positionCard(activeLink);
     });
 
-    function resolveAnchor(node: EventTarget | null): { link: HTMLAnchorElement; target: GitHubLinkTarget } | undefined {
+    function resolveAnchor(node: EventTarget | null): ResolvedTarget | undefined {
       if (!(node instanceof Element)) return undefined;
       const link = node.closest<HTMLAnchorElement>('a[href]');
       if (!link || !prose.contains(link)) return undefined;
-      const target = parseGitHubUrl(link.href);
-      if (!target) return undefined;
-      return { link, target };
+      if (link.closest('.video-embed__caption, .html-embed__caption')) return undefined;
+      if (link.querySelector('img, picture, svg')) return undefined;
+
+      const rawHref = link.getAttribute('href') ?? link.href;
+      const internal = parseInternalPostUrl(rawHref, window.location.origin);
+      if (internal) {
+        const currentNorm = window.location.pathname.endsWith('/')
+          ? window.location.pathname
+          : `${window.location.pathname}/`;
+        if (internal.permalink === currentNorm) return undefined;
+        return { source: 'post', link, target: internal };
+      }
+
+      const gh = parseGitHubUrl(link.href);
+      if (gh) return { source: 'github', link, target: gh };
+      return undefined;
     }
 
     prose.addEventListener('pointerover', (event) => {
@@ -552,7 +641,7 @@
       clearTimers();
       const delay = isOpen ? 0 : SHOW_DELAY_MS;
       showTimer = window.setTimeout(() => {
-        openForLink(found.link, found.target);
+        openTarget(found);
       }, delay);
     });
 
@@ -573,11 +662,10 @@
     prose.addEventListener('focusin', (event) => {
       const found = resolveAnchor(event.target);
       if (!found) return;
-      // 仅响应键盘可见聚焦，避免鼠标点击跳转时闪出卡片
       if (!found.link.matches(':focus-visible')) return;
       clearTimers();
       showTimer = window.setTimeout(() => {
-        openForLink(found.link, found.target);
+        openTarget(found);
       }, SHOW_DELAY_MS);
     });
 
@@ -626,5 +714,5 @@
     }, { passive: true });
   }
 
-  initGitHubHoverCard();
+  initLinkHoverCard();
 </script>

@@ -1,0 +1,274 @@
+---
+// 文章页统一交互增强：代码块一键复制（Invoker Commands + 降级）、长代码折叠、原生 <dialog> 图片缩放灯箱、正文标题 # 锚点复制、旧文时效提示
+---
+
+<dialog id="img-lightbox" class="lightbox" closedby="any" aria-label="图片放大预览">
+  <div class="lightbox__bar">
+    <a class="lightbox__raw" href="#" target="_blank" rel="noopener noreferrer">查看原图 ↗</a>
+    <button type="button" class="lightbox__close" autofocus aria-label="关闭预览">
+      <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+        <path d="M4 4l8 8M12 4l-8 8" />
+      </svg>
+    </button>
+  </div>
+  <figure class="lightbox__stage">
+    <img class="lightbox__img" alt="" />
+    <figcaption class="lightbox__caption" hidden></figcaption>
+  </figure>
+</dialog>
+
+<script>
+  import { supportsTopLayerExit, waitForExitAnimations } from '../lib/top-layer';
+
+  const IMAGE_URL_RE = /\.(?:png|jpe?g|webp|gif|avif|svg)(?:[?#].*)?$/i;
+
+  const copyTimers = new WeakMap<HTMLElement, number>();
+  let lastLiveMessage = '';
+
+  async function writeClipboard(text: string): Promise<boolean> {
+    if (!navigator.clipboard?.writeText) return false;
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  function reportCopy(button: HTMLElement, ok: boolean): void {
+    const tip = button.nextElementSibling instanceof HTMLElement ? button.nextElementSibling : null;
+    const label = button.querySelector<HTMLElement>('.copy-btn__label');
+    const prevTimer = copyTimers.get(button);
+    if (prevTimer !== undefined) window.clearTimeout(prevTimer);
+
+    button.removeAttribute('data-copied');
+    button.removeAttribute('data-failed');
+    if (tip) tip.textContent = '';
+    void button.offsetWidth;
+
+    button.setAttribute(ok ? 'data-copied' : 'data-failed', '');
+    if (label) label.textContent = ok ? '已复制' : '复制失败';
+
+    let message = ok ? '已复制' : '复制失败';
+    if (message === lastLiveMessage) message += '\u00A0';
+    lastLiveMessage = message;
+    if (tip) requestAnimationFrame(() => { tip.textContent = message; });
+
+    copyTimers.set(button, window.setTimeout(() => {
+      button.removeAttribute('data-copied');
+      button.removeAttribute('data-failed');
+      if (label) label.textContent = '复制';
+      if (tip) tip.textContent = '';
+    }, 1800));
+  }
+
+  async function handleCopyCommand(button: HTMLElement, target: HTMLElement): Promise<void> {
+    const codeEl = target.querySelector('code') ?? target;
+    const text = codeEl.innerText.replace(/\n$/, '');
+    if (!text) return;
+    const ok = await writeClipboard(text);
+    reportCopy(button, ok);
+  }
+
+  // Invoker Commands：支持原生 CommandEvent 时走原生事件，否则走单路径 click 降级
+  if ('CommandEvent' in window) {
+    document.addEventListener('command', (event: Event) => {
+      const cmdEvent = event as Event & { command?: string; source?: Element | null };
+      if (
+        cmdEvent.command === '--copy'
+        && cmdEvent.source instanceof HTMLElement
+        && event.target instanceof HTMLElement
+      ) {
+        void handleCopyCommand(cmdEvent.source, event.target);
+      }
+    }, true);
+  } else {
+    document.addEventListener('click', (event) => {
+      if (event.defaultPrevented || !(event.target instanceof Element)) return;
+      const button = event.target.closest<HTMLButtonElement>('button[command="--copy"]');
+      if (!button) return;
+      const targetId = button.getAttribute('commandfor');
+      const target = targetId ? document.getElementById(targetId) : null;
+      if (target) void handleCopyCommand(button, target);
+    });
+  }
+
+  // 超长代码块展开 / 收起
+  document.addEventListener('click', (event) => {
+    if (!(event.target instanceof Element)) return;
+    const toggle = event.target.closest<HTMLButtonElement>('.code-block__toggle');
+    if (!toggle) return;
+    const block = toggle.closest<HTMLElement>('.code-block');
+    if (!block) return;
+
+    const collapsed = block.getAttribute('data-collapsed') === 'true';
+    const lines = toggle.dataset.lines ?? '';
+    if (collapsed) {
+      block.setAttribute('data-collapsed', 'false');
+      toggle.setAttribute('aria-expanded', 'true');
+      toggle.textContent = '收起代码';
+    } else {
+      block.setAttribute('data-collapsed', 'true');
+      toggle.setAttribute('aria-expanded', 'false');
+      toggle.textContent = lines ? `展开全部 ${lines} 行` : '展开代码';
+      const rect = block.getBoundingClientRect();
+      if (rect.top < 72) {
+        block.scrollIntoView({ block: 'nearest' });
+      }
+    }
+  });
+
+  // 正文标题 # 锚点复制
+  function initHeadingAnchors(): void {
+    const headings = document.querySelectorAll<HTMLElement>('.prose h2[id], .prose h3[id], .prose h4[id]');
+    for (const heading of headings) {
+      if (heading.querySelector('.heading-anchor')) continue;
+      const id = heading.id;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'heading-anchor';
+      btn.textContent = '#';
+      btn.title = '复制本节链接';
+      btn.setAttribute('aria-label', `复制「${heading.textContent?.trim() || id}」的链接`);
+
+      let timer: number | undefined;
+      btn.addEventListener('click', async () => {
+        const url = new URL(window.location.href);
+        url.hash = id;
+        history.replaceState(history.state, '', `#${id}`);
+        const ok = await writeClipboard(url.href);
+        if (timer !== undefined) window.clearTimeout(timer);
+        btn.textContent = ok ? '✓' : '!';
+        btn.dataset.copied = ok ? 'true' : 'false';
+        timer = window.setTimeout(() => {
+          btn.textContent = '#';
+          delete btn.dataset.copied;
+        }, 1400);
+      });
+      heading.appendChild(btn);
+    }
+  }
+
+  // 旧文时效提示（按访问者当前真实日期计算，避免静态构建时间滞后）
+  function initOutdateBanner(): void {
+    const banner = document.querySelector<HTMLElement>('.post-outdate[data-updated]');
+    if (!banner) return;
+    const raw = banner.dataset.updated;
+    if (!raw) return;
+    const updated = new Date(raw);
+    if (Number.isNaN(updated.getTime())) return;
+    const days = Math.floor((Date.now() - updated.getTime()) / (24 * 3600 * 1000));
+    if (days < 365) return;
+
+    const years = Math.floor(days / 365);
+    const label = years >= 2 ? `${years} 年前` : '1 年多前';
+    const textEl = banner.querySelector<HTMLElement>('.post-outdate__text');
+    if (textEl) {
+      textEl.textContent = `本文最后更新于 ${label}（${banner.dataset.dateLabel ?? ''}），涉及的接口、工具版本或运行环境可能已有变化。`;
+    }
+    banner.hidden = false;
+  }
+
+  // 图片页内缩放灯箱（原生 <dialog closedby="any"> + 退出动画降级 + 点击背景关闭降级）
+  function initImageLightbox(): void {
+    const rawDialog = document.getElementById('img-lightbox');
+    const prose = document.querySelector<HTMLElement>('.prose');
+    if (!(rawDialog instanceof HTMLDialogElement) || !prose) return;
+
+    const rawImg = rawDialog.querySelector<HTMLImageElement>('.lightbox__img');
+    const rawCaption = rawDialog.querySelector<HTMLElement>('.lightbox__caption');
+    const rawLink = rawDialog.querySelector<HTMLAnchorElement>('.lightbox__raw');
+    const rawCloseBtn = rawDialog.querySelector<HTMLButtonElement>('.lightbox__close');
+    if (!rawImg || !rawCaption || !rawLink || !rawCloseBtn) return;
+
+    const dialog: HTMLDialogElement = rawDialog;
+    const imgEl: HTMLImageElement = rawImg;
+    const captionEl: HTMLElement = rawCaption;
+    const rawOriginalLink: HTMLAnchorElement = rawLink;
+    const closeBtn: HTMLButtonElement = rawCloseBtn;
+
+    async function closeDialog(): Promise<void> {
+      if (!dialog.open) return;
+      if (!supportsTopLayerExit()) {
+        const settled = await waitForExitAnimations(dialog);
+        if (!settled) return;
+      }
+      dialog.close();
+    }
+
+    function openLightbox(src: string, alt: string): void {
+      dialog.removeAttribute('data-closing');
+      imgEl.src = src;
+      imgEl.alt = alt;
+      rawOriginalLink.href = src;
+      captionEl.textContent = alt;
+      captionEl.hidden = !alt;
+      dialog.showModal();
+    }
+
+    // 标出可缩放图片的光标提示
+    prose.querySelectorAll<HTMLImageElement>('img').forEach((img) => {
+      if (img.closest('a[href]')) {
+        const a = img.closest<HTMLAnchorElement>('a[href]');
+        if (a && !IMAGE_URL_RE.test(a.getAttribute('href') ?? '')) return;
+      }
+      img.classList.add('is-zoomable');
+    });
+
+    prose.addEventListener('click', (event) => {
+      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      if (!(event.target instanceof Element)) return;
+      const img = event.target.closest<HTMLImageElement>('img');
+      if (!img || !prose.contains(img)) return;
+
+      const wrapperLink = img.closest<HTMLAnchorElement>('a[href]');
+      let targetSrc = img.currentSrc || img.src;
+      if (wrapperLink) {
+        const href = wrapperLink.getAttribute('href') ?? '';
+        if (!IMAGE_URL_RE.test(href)) return;
+        targetSrc = wrapperLink.href;
+        event.preventDefault();
+      }
+      if (!targetSrc) return;
+      openLightbox(targetSrc, img.alt.trim());
+    });
+
+    closeBtn.addEventListener('click', () => {
+      void closeDialog();
+    });
+
+    // 点击图片外围或图片本身以外区域也可关闭；同时作为 Safari 无 closedby 支持的强制降级
+    dialog.addEventListener('click', (event) => {
+      if (event.target === dialog) {
+        if (!('closedBy' in HTMLDialogElement.prototype)) {
+          const rect = dialog.getBoundingClientRect();
+          const inside = (
+            rect.top <= event.clientY
+            && event.clientY <= rect.top + rect.height
+            && rect.left <= event.clientX
+            && event.clientX <= rect.left + rect.width
+          );
+          if (!inside) void closeDialog();
+        }
+        return;
+      }
+      if (
+        event.target instanceof Element
+        && (event.target.classList.contains('lightbox__stage') || event.target.classList.contains('lightbox__bar'))
+      ) {
+        void closeDialog();
+      }
+    });
+
+    dialog.addEventListener('cancel', (event) => {
+      if (!supportsTopLayerExit()) {
+        event.preventDefault();
+        void closeDialog();
+      }
+    });
+  }
+
+  initHeadingAnchors();
+  initOutdateBanner();
+  initImageLightbox();
+</script>
