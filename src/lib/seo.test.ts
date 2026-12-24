@@ -44,6 +44,16 @@ describe('seo helpers', () => {
       .toBe('标题 这是 链接 和 code。');
   });
 
+  it('strips embedded style, script, and iframe blocks from excerpts', () => {
+    const markdown = [
+      '<style>.demo { color: red; }</style>',
+      '<iframe src="https://example.com/demo">不支持 iframe</iframe>',
+      '<script>console.log("hi")</script>',
+      '真正的文章正文段落，应该作为摘要被提取出来。',
+    ].join('\n\n');
+    expect(excerptFromMarkdown(markdown)).toBe('真正的文章正文段落，应该作为摘要被提取出来。');
+  });
+
   it('skips disclaimer paragraphs when deriving excerpts', () => {
     const markdown = '> 声明：本文包含 AI 辅助创作。\n\n真正的正文从这里开始，应该用于 SEO 摘要。';
     expect(excerptFromMarkdown(markdown)).toBe('真正的正文从这里开始，应该用于 SEO 摘要。');

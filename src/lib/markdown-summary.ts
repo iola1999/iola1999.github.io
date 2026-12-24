@@ -19,6 +19,7 @@ export function truncateDescription(value: string, maxLength = DESCRIPTION_MAX_L
 export function stripMarkdown(markdown: string): string {
   return compactWhitespace(markdown
     .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/<(script|style|noscript|iframe)\b[^>]*>[\s\S]*?<\/\1>/gi, ' ')
     .replace(/`([^`]+)`/g, '$1')
     .replace(/!\[[^\]]*]\([^)]+\)/g, ' ')
     .replace(/\[([^\]]+)]\([^)]+\)/g, '$1')

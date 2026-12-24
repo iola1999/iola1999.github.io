@@ -3,6 +3,7 @@ import type { CollectionEntry } from 'astro:content';
 import type { MarkdownHeading } from 'astro';
 import BaseLayout from './BaseLayout.astro';
 import Giscus from '../components/Giscus.astro';
+import GitHubLinkCard from '../components/GitHubLinkCard.astro';
 import TableOfContents from '../components/TableOfContents.astro';
 import { postPermalink, formatDate } from '../lib/posts';
 import {
@@ -116,4 +117,5 @@ const jsonLd = [
       </aside>
     </div>
   </article>
+  <GitHubLinkCard />
 </BaseLayout>

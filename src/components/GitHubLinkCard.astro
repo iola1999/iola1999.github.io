@@ -1,0 +1,630 @@
+---
+// 文章页 GitHub 链接悬停预览卡片：单实例 top-layer 弹层 + 跨域拉取 api.github.com 与 OpenGraph 图
+---
+
+<div id="gh-hovercard" class="gh-card" popover="manual" role="tooltip" data-placement="bottom" data-state="loading">
+  <div class="gh-card__head">
+    <span class="gh-card__brand">
+      <svg class="gh-card__mark" viewBox="0 0 16 16" width="15" height="15" fill="currentColor" aria-hidden="true">
+        <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z" />
+      </svg>
+      <span>github.com</span>
+    </span>
+    <a class="gh-card__open" href="https://github.com" target="_blank" rel="noopener noreferrer">
+      <span>打开</span>
+      <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M6.5 3.5H3.75A1.25 1.25 0 0 0 2.5 4.75v7.5A1.25 1.25 0 0 0 3.75 13.5h7.5a1.25 1.25 0 0 0 1.25-1.25V9.5" />
+        <path d="M9.5 2.5h4v4" />
+        <path d="M13.5 2.5 7.5 8.5" />
+      </svg>
+    </a>
+  </div>
+
+  <div class="gh-card__media" hidden>
+    <div class="gh-card__media-skeleton" aria-hidden="true"></div>
+    <img class="gh-card__og" alt="" decoding="async" referrerpolicy="no-referrer" />
+  </div>
+
+  <div class="gh-card__body">
+    <div class="gh-card__skeleton" aria-hidden="true">
+      <div class="gh-card__skel-line gh-card__skel-line--title"></div>
+      <div class="gh-card__skel-line gh-card__skel-line--desc"></div>
+      <div class="gh-card__skel-line gh-card__skel-line--meta"></div>
+    </div>
+
+    <div class="gh-card__content">
+      <div class="gh-card__title"></div>
+      <p class="gh-card__desc"></p>
+      <div class="gh-card__meta"></div>
+    </div>
+  </div>
+</div>
+
+<script>
+  import { parseGitHubUrl, type GitHubLinkTarget } from '../lib/github-card';
+
+  interface CardMetaItem {
+    text: string;
+    dotColor?: string;
+  }
+
+  interface CardViewData {
+    title: string;
+    desc: string;
+    meta: CardMetaItem[];
+    avatarUrl?: string;
+  }
+
+  interface CachedEntry {
+    ts: number;
+    data: CardViewData;
+  }
+
+  const CACHE_PREFIX = 'gh-card:v1:';
+  const CACHE_TTL_MS = 10 * 60 * 1000;
+  const SHOW_DELAY_MS = 240;
+  const HIDE_DELAY_MS = 180;
+  const GAP_PX = 8;
+  const SCROLL_DISMISS_PX = 16;
+  const VIEWPORT_PAD = 12;
+
+  const LANG_COLORS: Record<string, string> = {
+    TypeScript: '#3178c6',
+    JavaScript: '#f1e05a',
+    Python: '#3572a5',
+    Rust: '#dea584',
+    Go: '#00add8',
+    C: '#555555',
+    'C++': '#f34b7d',
+    'Objective-C': '#438eff',
+    'Objective-C++': '#6866fb',
+    Swift: '#f05138',
+    Shell: '#89e051',
+    Solidity: '#aa6746',
+    HTML: '#e34c26',
+    CSS: '#663399',
+    Astro: '#ff5a03',
+    Vue: '#41b883',
+    Java: '#b07219',
+    Kotlin: '#a97bff',
+  };
+
+  const memoryCache = new Map<string, CachedEntry>();
+
+  function formatCount(n: unknown): string {
+    if (typeof n !== 'number' || !Number.isFinite(n)) return '0';
+    if (n >= 10000) return `${(n / 1000).toFixed(0)}k`;
+    if (n >= 1000) return `${(n / 1000).toFixed(1)}k`;
+    return String(n);
+  }
+
+  function cleanSnippet(raw: unknown): string {
+    if (typeof raw !== 'string') return '';
+    return raw
+      .replace(/```[\s\S]*?```/g, ' ')
+      .replace(/!\[[^\]]*\]\([^)]+\)/g, ' ')
+      .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+      .replace(/<[^>]+>/g, ' ')
+      .replace(/[#>*_`~]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  function readCache(key: string): CardViewData | undefined {
+    const now = Date.now();
+    const mem = memoryCache.get(key);
+    if (mem && now - mem.ts < CACHE_TTL_MS) return mem.data;
+    try {
+      const raw = sessionStorage.getItem(`${CACHE_PREFIX}${key}`);
+      if (!raw) return undefined;
+      const parsed = JSON.parse(raw) as CachedEntry;
+      if (parsed && now - parsed.ts < CACHE_TTL_MS && parsed.data) {
+        memoryCache.set(key, parsed);
+        return parsed.data;
+      }
+    } catch {
+      // sessionStorage 不可用时仅使用内存缓存
+    }
+    return undefined;
+  }
+
+  function writeCache(key: string, data: CardViewData): void {
+    const entry: CachedEntry = { ts: Date.now(), data };
+    memoryCache.set(key, entry);
+    try {
+      sessionStorage.setItem(`${CACHE_PREFIX}${key}`, JSON.stringify(entry));
+    } catch {
+      // 忽略配额限制
+    }
+  }
+
+  function mapRepoPayload(target: GitHubLinkTarget, json: Record<string, unknown>): CardViewData {
+    const fullName = typeof json.full_name === 'string' ? json.full_name : target.fallbackTitle;
+    const desc = cleanSnippet(json.description) || target.fallbackSubtitle;
+    const meta: CardMetaItem[] = [];
+    if (typeof json.language === 'string' && json.language) {
+      meta.push({ text: json.language, dotColor: LANG_COLORS[json.language] ?? '#8b949e' });
+    }
+    if (typeof json.stargazers_count === 'number') {
+      meta.push({ text: `★ ${formatCount(json.stargazers_count)}` });
+    }
+    if (typeof json.forks_count === 'number' && json.forks_count > 0) {
+      meta.push({ text: `Forks ${formatCount(json.forks_count)}` });
+    }
+    const license = json.license as Record<string, unknown> | null | undefined;
+    if (license && typeof license.spdx_id === 'string' && license.spdx_id !== 'NOASSERTION') {
+      meta.push({ text: license.spdx_id });
+    }
+
+    if (target.kind === 'path' && target.subpath) {
+      return {
+        title: `${target.subpath} · ${fullName}`,
+        desc,
+        meta,
+      };
+    }
+
+    return { title: fullName, desc, meta };
+  }
+
+  function mapPayload(target: GitHubLinkTarget, json: Record<string, unknown>): CardViewData {
+    if (target.kind === 'repo' || target.kind === 'path') {
+      return mapRepoPayload(target, json);
+    }
+
+    if (target.kind === 'issue' || target.kind === 'pull') {
+      const itemTitle = typeof json.title === 'string' ? json.title : target.fallbackTitle;
+      const suffix = target.kind === 'pull' ? `PR #${target.number}` : `Issue #${target.number}`;
+      const desc = cleanSnippet(json.body) || `${target.owner}/${target.repo}`;
+      const meta: CardMetaItem[] = [];
+      const merged = Boolean(json.merged || json.merged_at);
+      const state = typeof json.state === 'string' ? json.state : '';
+      if (merged) {
+        meta.push({ text: 'Merged', dotColor: '#8250df' });
+      } else if (state === 'open') {
+        meta.push({ text: 'Open', dotColor: '#1a7f37' });
+      } else if (state === 'closed') {
+        meta.push({ text: 'Closed', dotColor: '#cf222e' });
+      }
+      const user = json.user as Record<string, unknown> | undefined;
+      if (user && typeof user.login === 'string') {
+        meta.push({ text: `@${user.login}` });
+      }
+      if (typeof json.comments === 'number') {
+        meta.push({ text: `${json.comments} 条评论` });
+      }
+      return {
+        title: `${itemTitle} · ${suffix}`,
+        desc,
+        meta,
+      };
+    }
+
+    if (target.kind === 'release' || target.kind === 'releases') {
+      const tagName = typeof json.tag_name === 'string' ? json.tag_name : target.tag ?? '';
+      const releaseName = typeof json.name === 'string' && json.name.trim() ? json.name.trim() : tagName;
+      const repoName = `${target.owner}/${target.repo}`;
+      const title = releaseName ? `${releaseName} · ${repoName}` : target.fallbackTitle;
+      const desc = cleanSnippet(json.body) || target.fallbackSubtitle;
+      const meta: CardMetaItem[] = [];
+      if (tagName) meta.push({ text: tagName, dotColor: '#1a7f37' });
+      if (typeof json.published_at === 'string' && json.published_at.length >= 10) {
+        meta.push({ text: json.published_at.slice(0, 10) });
+      }
+      return { title, desc, meta };
+    }
+
+    // user
+    const login = typeof json.login === 'string' ? json.login : target.owner;
+    const displayName = typeof json.name === 'string' && json.name.trim() ? `${json.name.trim()} (@${login})` : `@${login}`;
+    const desc = cleanSnippet(json.bio) || target.fallbackSubtitle;
+    const meta: CardMetaItem[] = [];
+    if (typeof json.public_repos === 'number') {
+      meta.push({ text: `${formatCount(json.public_repos)} 个仓库` });
+    }
+    if (typeof json.followers === 'number') {
+      meta.push({ text: `${formatCount(json.followers)} 关注者` });
+    }
+    const avatarUrl = typeof json.avatar_url === 'string' ? json.avatar_url : undefined;
+    return { title: displayName, desc, meta, avatarUrl };
+  }
+
+  async function fetchCardData(target: GitHubLinkTarget, signal: AbortSignal): Promise<CardViewData> {
+    const cacheKey = `${target.kind}:${target.apiUrl}:${target.subpath ?? ''}`;
+    const cached = readCache(cacheKey);
+    if (cached) return cached;
+
+    const headers = { Accept: 'application/vnd.github+json' };
+    const response = await fetch(target.apiUrl, { headers, signal });
+
+    if (response.ok) {
+      const json = (await response.json()) as Record<string, unknown>;
+      const mapped = mapPayload(target, json);
+      writeCache(cacheKey, mapped);
+      return mapped;
+    }
+
+    // Releases 列表在仓库尚无 Release 时 /releases/latest 会返回 404，回退到仓库基础信息
+    if (target.kind === 'releases' && response.status === 404 && target.repo) {
+      const repoUrl = `https://api.github.com/repos/${encodeURIComponent(target.owner)}/${encodeURIComponent(target.repo)}`;
+      const fallbackRes = await fetch(repoUrl, { headers, signal });
+      if (fallbackRes.ok) {
+        const json = (await fallbackRes.json()) as Record<string, unknown>;
+        const mapped = mapRepoPayload({ ...target, kind: 'repo' }, json);
+        mapped.title = `${target.owner}/${target.repo} · Releases`;
+        writeCache(cacheKey, mapped);
+        return mapped;
+      }
+    }
+
+    return {
+      title: target.fallbackTitle,
+      desc: target.fallbackSubtitle,
+      meta: [],
+    };
+  }
+
+  let displayTransitionSupport: boolean | undefined;
+  function canTransitionDisplay(): boolean {
+    if (displayTransitionSupport !== undefined) return displayTransitionSupport;
+    if (!window.CSS?.supports?.('transition-behavior', 'allow-discrete') || !document.body) {
+      return false;
+    }
+    const probe = document.createElement('div');
+    probe.style.cssText = 'transition: display 1s allow-discrete !important; display: block;';
+    document.body.appendChild(probe);
+    getComputedStyle(probe).display;
+    probe.style.display = 'none';
+    displayTransitionSupport = getComputedStyle(probe).display === 'block';
+    probe.remove();
+    return displayTransitionSupport;
+  }
+
+  function supportsTopLayerExit(): boolean {
+    return Boolean(window.CSS?.supports?.('overlay', 'auto')) && canTransitionDisplay();
+  }
+
+  function initGitHubHoverCard(): void {
+    const rawCard = document.getElementById('gh-hovercard');
+    const rawProse = document.querySelector<HTMLElement>('.prose');
+    if (!rawCard || !rawProse) return;
+
+    const rawOpenLink = rawCard.querySelector<HTMLAnchorElement>('.gh-card__open');
+    const rawMediaBox = rawCard.querySelector<HTMLElement>('.gh-card__media');
+    const rawOgImg = rawCard.querySelector<HTMLImageElement>('.gh-card__og');
+    const rawTitleEl = rawCard.querySelector<HTMLElement>('.gh-card__title');
+    const rawDescEl = rawCard.querySelector<HTMLElement>('.gh-card__desc');
+    const rawMetaEl = rawCard.querySelector<HTMLElement>('.gh-card__meta');
+
+    if (!rawOpenLink || !rawMediaBox || !rawOgImg || !rawTitleEl || !rawDescEl || !rawMetaEl) return;
+
+    const card: HTMLElement = rawCard;
+    const prose: HTMLElement = rawProse;
+    const openLink: HTMLAnchorElement = rawOpenLink;
+    const mediaBox: HTMLElement = rawMediaBox;
+    const ogImg: HTMLImageElement = rawOgImg;
+    const titleEl: HTMLElement = rawTitleEl;
+    const descEl: HTMLElement = rawDescEl;
+    const metaEl: HTMLElement = rawMetaEl;
+
+    const supportsNativePopover = Object.hasOwn(HTMLElement.prototype, 'popover');
+    if (!supportsNativePopover) {
+      card.removeAttribute('popover');
+      card.classList.add('gh-card--fallback');
+    }
+
+    const canHover = window.matchMedia('(hover: hover) and (pointer: fine)');
+
+    let activeLink: HTMLAnchorElement | null = null;
+    let activeHadDescribedBy = false;
+    let showTimer: number | undefined;
+    let hideTimer: number | undefined;
+    let controller: AbortController | null = null;
+    let requestSeq = 0;
+    let isOpen = false;
+    let openScrollY = 0;
+
+    function clearTimers(): void {
+      if (showTimer !== undefined) {
+        window.clearTimeout(showTimer);
+        showTimer = undefined;
+      }
+      if (hideTimer !== undefined) {
+        window.clearTimeout(hideTimer);
+        hideTimer = undefined;
+      }
+    }
+
+    function positionCard(anchor: HTMLAnchorElement): void {
+      const rect = anchor.getBoundingClientRect();
+      const cardWidth = Math.min(360, window.innerWidth - VIEWPORT_PAD * 2);
+      const measuredHeight = card.offsetHeight || 310;
+
+      const spaceBelow = window.innerHeight - rect.bottom - VIEWPORT_PAD;
+      const spaceAbove = rect.top - VIEWPORT_PAD;
+      const placeAbove = spaceBelow < measuredHeight + GAP_PX && spaceAbove > spaceBelow;
+
+      const top = placeAbove
+        ? Math.max(VIEWPORT_PAD, rect.top - measuredHeight - GAP_PX)
+        : Math.min(window.innerHeight - measuredHeight - VIEWPORT_PAD, rect.bottom + GAP_PX);
+
+      const preferredLeft = rect.left + rect.width / 2 - cardWidth / 2;
+      const left = Math.max(
+        VIEWPORT_PAD,
+        Math.min(preferredLeft, window.innerWidth - cardWidth - VIEWPORT_PAD),
+      );
+
+      card.dataset.placement = placeAbove ? 'top' : 'bottom';
+      card.style.setProperty('--gh-card-x', `${Math.round(left)}px`);
+      card.style.setProperty('--gh-card-y', `${Math.round(top)}px`);
+    }
+
+    function renderMeta(items: CardMetaItem[]): void {
+      metaEl.replaceChildren();
+      metaEl.hidden = items.length === 0;
+      for (const item of items) {
+        const span = document.createElement('span');
+        span.className = 'gh-card__meta-item';
+        if (item.dotColor) {
+          const dot = document.createElement('span');
+          dot.className = 'gh-card__dot';
+          dot.style.backgroundColor = item.dotColor;
+          dot.setAttribute('aria-hidden', 'true');
+          span.appendChild(dot);
+        }
+        span.appendChild(document.createTextNode(item.text));
+        metaEl.appendChild(span);
+      }
+    }
+
+    function renderContent(data: CardViewData): void {
+      titleEl.textContent = data.title;
+      descEl.textContent = data.desc;
+      descEl.hidden = !data.desc;
+      renderMeta(data.meta);
+      card.dataset.state = 'ready';
+      if (activeLink && isOpen) {
+        requestAnimationFrame(() => {
+          if (activeLink && isOpen) positionCard(activeLink);
+        });
+      }
+    }
+
+    function restoreAria(): void {
+      if (activeLink && !activeHadDescribedBy) {
+        activeLink.removeAttribute('aria-describedby');
+      }
+      activeLink = null;
+      activeHadDescribedBy = false;
+    }
+
+    async function hideCard(): Promise<void> {
+      clearTimers();
+      controller?.abort();
+      controller = null;
+      if (!isOpen) {
+        restoreAria();
+        return;
+      }
+
+      isOpen = false;
+      restoreAria();
+
+      if (supportsNativePopover) {
+        if (!supportsTopLayerExit()) {
+          card.setAttribute('data-closing', '');
+          const animations = card.getAnimations({ subtree: true });
+          if (animations.length > 0) {
+            await Promise.race([
+              Promise.allSettled(animations.map((a) => a.finished)),
+              new Promise((resolve) => window.setTimeout(resolve, 400)),
+            ]);
+          }
+          if (!card.hasAttribute('data-closing')) return;
+          card.removeAttribute('data-closing');
+        }
+        try {
+          if (card.matches(':popover-open')) card.hidePopover();
+        } catch {
+          // 忽略已关闭状态
+        }
+      } else {
+        card.classList.remove('is-open');
+      }
+    }
+
+    function scheduleHide(): void {
+      if (hideTimer !== undefined) window.clearTimeout(hideTimer);
+      hideTimer = window.setTimeout(() => {
+        void hideCard();
+      }, HIDE_DELAY_MS);
+    }
+
+    function openForLink(link: HTMLAnchorElement, target: GitHubLinkTarget): void {
+      clearTimers();
+      card.removeAttribute('data-closing');
+
+      if (activeLink && activeLink !== link && !activeHadDescribedBy) {
+        activeLink.removeAttribute('aria-describedby');
+      }
+      activeLink = link;
+      activeHadDescribedBy = link.hasAttribute('aria-describedby');
+      if (!activeHadDescribedBy) {
+        link.setAttribute('aria-describedby', card.id);
+      }
+
+      openLink.href = target.canonicalUrl;
+
+      // 预览图与 API 并行拉取
+      if (target.ogImageUrl) {
+        mediaBox.hidden = false;
+        mediaBox.classList.remove('is-loaded');
+        if (ogImg.src === target.ogImageUrl && ogImg.complete && ogImg.naturalWidth > 0) {
+          mediaBox.classList.add('is-loaded');
+        } else {
+          ogImg.src = target.ogImageUrl;
+        }
+      } else {
+        mediaBox.hidden = true;
+        mediaBox.classList.remove('is-loaded');
+        ogImg.removeAttribute('src');
+      }
+
+      const seq = ++requestSeq;
+      controller?.abort();
+      controller = new AbortController();
+
+      const cacheKey = `${target.kind}:${target.apiUrl}:${target.subpath ?? ''}`;
+      const cached = readCache(cacheKey);
+      if (cached) {
+        renderContent(cached);
+      } else {
+        card.dataset.state = 'loading';
+        titleEl.textContent = '';
+        descEl.textContent = '';
+        metaEl.replaceChildren();
+      }
+
+      if (!isOpen) {
+        if (supportsNativePopover) {
+          try {
+            card.showPopover();
+          } catch {
+            // 忽略重复开启
+          }
+        } else {
+          card.classList.add('is-open');
+        }
+        isOpen = true;
+      }
+      openScrollY = window.scrollY;
+      positionCard(link);
+
+      if (!cached) {
+        void fetchCardData(target, controller.signal)
+          .then((data) => {
+            if (seq !== requestSeq || !isOpen) return;
+            renderContent(data);
+          })
+          .catch((err: unknown) => {
+            if (seq !== requestSeq || !isOpen) return;
+            if (err instanceof DOMException && err.name === 'AbortError') return;
+            renderContent({
+              title: target.fallbackTitle,
+              desc: target.fallbackSubtitle,
+              meta: [],
+            });
+          });
+      }
+    }
+
+    ogImg.addEventListener('load', () => {
+      if (ogImg.naturalWidth > 0) {
+        mediaBox.classList.add('is-loaded');
+        if (activeLink && isOpen) positionCard(activeLink);
+      }
+    });
+
+    ogImg.addEventListener('error', () => {
+      mediaBox.hidden = true;
+      mediaBox.classList.remove('is-loaded');
+      if (activeLink && isOpen) positionCard(activeLink);
+    });
+
+    function resolveAnchor(node: EventTarget | null): { link: HTMLAnchorElement; target: GitHubLinkTarget } | undefined {
+      if (!(node instanceof Element)) return undefined;
+      const link = node.closest<HTMLAnchorElement>('a[href]');
+      if (!link || !prose.contains(link)) return undefined;
+      const target = parseGitHubUrl(link.href);
+      if (!target) return undefined;
+      return { link, target };
+    }
+
+    prose.addEventListener('pointerover', (event) => {
+      if (!canHover.matches) return;
+      if (event instanceof PointerEvent && event.pointerType === 'touch') return;
+      const found = resolveAnchor(event.target);
+      if (!found) return;
+      if (found.link === activeLink && isOpen) {
+        clearTimers();
+        return;
+      }
+      clearTimers();
+      const delay = isOpen ? 0 : SHOW_DELAY_MS;
+      showTimer = window.setTimeout(() => {
+        openForLink(found.link, found.target);
+      }, delay);
+    });
+
+    prose.addEventListener('pointerout', (event) => {
+      const found = resolveAnchor(event.target);
+      if (!found) return;
+      const related = event instanceof PointerEvent ? event.relatedTarget : null;
+      if (related instanceof Node && (found.link.contains(related) || card.contains(related))) {
+        return;
+      }
+      if (showTimer !== undefined) {
+        window.clearTimeout(showTimer);
+        showTimer = undefined;
+      }
+      if (isOpen) scheduleHide();
+    });
+
+    prose.addEventListener('focusin', (event) => {
+      const found = resolveAnchor(event.target);
+      if (!found) return;
+      // 仅响应键盘可见聚焦，避免鼠标点击跳转时闪出卡片
+      if (!found.link.matches(':focus-visible')) return;
+      clearTimers();
+      showTimer = window.setTimeout(() => {
+        openForLink(found.link, found.target);
+      }, SHOW_DELAY_MS);
+    });
+
+    prose.addEventListener('focusout', (event) => {
+      const related = event instanceof FocusEvent ? event.relatedTarget : null;
+      if (related instanceof Node && card.contains(related)) return;
+      scheduleHide();
+    });
+
+    card.addEventListener('pointerenter', () => {
+      if (hideTimer !== undefined) {
+        window.clearTimeout(hideTimer);
+        hideTimer = undefined;
+      }
+    });
+
+    card.addEventListener('pointerleave', (event) => {
+      const related = event.relatedTarget;
+      if (related instanceof Node && activeLink?.contains(related)) return;
+      scheduleHide();
+    });
+
+    card.addEventListener('focusout', (event) => {
+      const related = event.relatedTarget;
+      if (related instanceof Node && (card.contains(related) || activeLink?.contains(related))) return;
+      scheduleHide();
+    });
+
+    document.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape' && isOpen) {
+        void hideCard();
+      }
+    });
+
+    window.addEventListener('scroll', () => {
+      if (!isOpen) return;
+      if (Math.abs(window.scrollY - openScrollY) > SCROLL_DISMISS_PX) {
+        void hideCard();
+      } else if (activeLink) {
+        positionCard(activeLink);
+      }
+    }, { passive: true });
+
+    window.addEventListener('resize', () => {
+      if (isOpen && activeLink) positionCard(activeLink);
+    }, { passive: true });
+  }
+
+  initGitHubHoverCard();
+</script>

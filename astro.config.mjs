@@ -12,6 +12,7 @@ import sharp from 'sharp';
 import { SITE } from './src/config';
 import { permalinkFor } from './src/lib/posts';
 import { rehypeBilibiliEmbed } from './src/lib/rehype-bilibili-embed';
+import { rehypeHtmlEmbed } from './src/lib/rehype-html-embed';
 import { readPostsFromDisk } from './scripts/lib/read-posts.mjs';
 
 const rootDir = path.dirname(fileURLToPath(import.meta.url));
@@ -258,7 +259,7 @@ export default defineConfig({
   ],
   markdown: {
     processor: unified(),
-    rehypePlugins: [rehypeBilibiliEmbed, rehypeImagePerformance],
+    rehypePlugins: [rehypeBilibiliEmbed, rehypeHtmlEmbed, rehypeImagePerformance],
     shikiConfig: {
       theme: 'github-dark',
       wrap: true,
