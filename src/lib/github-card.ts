@@ -1,3 +1,11 @@
+export interface HastNode {
+  type?: string;
+  tagName?: string;
+  value?: string;
+  properties?: Record<string, unknown>;
+  children?: HastNode[];
+}
+
 export type GitHubTargetKind = 'repo' | 'issue' | 'pull' | 'release' | 'releases' | 'path' | 'user';
 
 export interface GitHubLinkTarget {
@@ -194,4 +202,53 @@ export function parseGitHubUrl(rawHref: string): GitHubLinkTarget | undefined {
   }
 
   return undefined;
+}
+
+function hasMediaChild(node: HastNode): boolean {
+  if (!Array.isArray(node.children)) return false;
+  return node.children.some((child) => (
+    (child.type === 'element' && (child.tagName === 'img' || child.tagName === 'picture' || child.tagName === 'svg'))
+    || hasMediaChild(child)
+  ));
+}
+
+function appendClassName(properties: Record<string, unknown>, className: string): void {
+  const existing = properties.className;
+  if (Array.isArray(existing)) {
+    if (!existing.includes(className)) existing.push(className);
+    return;
+  }
+  if (typeof existing === 'string' && existing.trim()) {
+    const tokens = existing.trim().split(/\s+/);
+    if (!tokens.includes(className)) tokens.push(className);
+    properties.className = tokens;
+    return;
+  }
+  properties.className = [className];
+}
+
+function decorateGitHubLinks(node: HastNode): void {
+  if (!node || typeof node !== 'object') return;
+  if (node.type === 'element' && node.tagName === 'a') {
+    const href = typeof node.properties?.href === 'string' ? node.properties.href : '';
+    if (href && parseGitHubUrl(href) && !hasMediaChild(node)) {
+      node.properties ??= {};
+      appendClassName(node.properties, 'gh-link');
+    }
+    return;
+  }
+  if (!Array.isArray(node.children)) return;
+  for (const child of node.children) {
+    decorateGitHubLinks(child);
+  }
+}
+
+/**
+ * 构建期给文章正文中命中的 GitHub 文本链接打上 gh-link 类名，
+ * 与客户端悬停卡片复用同一套 parseGitHubUrl 判断，首屏即渲染图标且无布局抖动。
+ */
+export function rehypeGitHubLinks() {
+  return (tree: HastNode) => {
+    decorateGitHubLinks(tree);
+  };
 }

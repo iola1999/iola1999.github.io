@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseGitHubUrl } from './github-card';
+import { parseGitHubUrl, rehypeGitHubLinks, type HastNode } from './github-card';
 
 describe('parseGitHubUrl', () => {
   it('解析仓库主页链接', () => {
@@ -79,5 +79,54 @@ describe('parseGitHubUrl', () => {
     expect(parseGitHubUrl('https://github.com/')).toBeUndefined();
     expect(parseGitHubUrl('https://github.com/topics/rust')).toBeUndefined();
     expect(parseGitHubUrl('https://github.com/settings/profile')).toBeUndefined();
+  });
+});
+
+describe('rehypeGitHubLinks', () => {
+  it('为命中的 GitHub 文本链接追加 gh-link 类名，跳过图片与非目标链接', () => {
+    const tree: HastNode = {
+      type: 'root',
+      children: [
+        {
+          type: 'element',
+          tagName: 'p',
+          properties: {},
+          children: [
+            {
+              type: 'element',
+              tagName: 'a',
+              properties: { href: 'https://github.com/justfont/The-Write-Right-Font' },
+              children: [{ type: 'text', value: '就是不错字' }],
+            },
+            {
+              type: 'element',
+              tagName: 'a',
+              properties: { href: 'https://github.com/iola1999/dedede-mono/releases/latest/download/dedede-mono.zip' },
+              children: [{ type: 'text', value: '下载包' }],
+            },
+            {
+              type: 'element',
+              tagName: 'a',
+              properties: { href: 'https://github.com/iola1999/dedede-mono' },
+              children: [{ type: 'element', tagName: 'img', properties: { src: '/a.png' }, children: [] }],
+            },
+            {
+              type: 'element',
+              tagName: 'a',
+              properties: { href: 'https://678234.xyz/' },
+              children: [{ type: 'text', value: '博客' }],
+            },
+          ],
+        },
+      ],
+    };
+
+    rehypeGitHubLinks()(tree);
+
+    const links = tree.children?.[0]?.children ?? [];
+    expect(links[0]?.properties?.className).toEqual(['gh-link']);
+    expect(links[1]?.properties?.className).toBeUndefined();
+    expect(links[2]?.properties?.className).toBeUndefined();
+    expect(links[3]?.properties?.className).toBeUndefined();
   });
 });
